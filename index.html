@@ -501,7 +501,7 @@ function viewSettings(m){
     h('button',{class:'btn alt',onclick:function(){ var o={type:'ratings',meeting:S.meeting,races:S.races.map(function(r){ return {title:r.title,runners:r.runners.map(function(x){ return {tab:x.tab,name:x.name,rating:x.rating}; })}; })}; ta.value=JSON.stringify(o); ta.select(); try{ document.execCommand('copy'); }catch(e){} }},['Export ratings only']),
     h('button',{class:'btn alt',onclick:function(){ try{ var o=JSON.parse(ta.value); if(!o.races||o.races.length!==NR) throw 0;
       if(o.type==='ratings'){ ask('Load these ratings? This replaces the meeting and all races here. Your account and settings are kept.',function(){ S.meeting=o.meeting||{track:'',date:''}; S.races=o.races.map(function(r){ return {title:r.title||'',mode:'INTERIM',runners:(r.runners||[]).slice(0,MAXRUN).map(function(x){ return {tab:x.tab,name:x.name,rating:x.rating==null?'':String(x.rating),bsp:'',won:false}; })}; }); save(); go('sum'); }); return; }
-      var kk=S.settings.apiKey, kt=S.settings.apiToken; S=o; S.settings=Object.assign(defState().settings,S.settings); S.settings.apiKey=kk||''; S.settings.apiToken=kt||''; S.races.forEach(function(r){ r.runners.forEach(function(x){ delete x.sel; x.dly=null; }); }); save(); go('sum'); }catch(e){ say('That text is not a valid backup.'); } }},['Import']),
+      var kk=S.settings.apiKey, kt=S.settings.apiToken; S=o; S.settings=Object.assign(defState().settings,S.settings); S.settings.apiKey=kk||''; S.settings.apiToken=kt||''; if(S.linkv!==2){ S.races.forEach(function(r){ r.runners.forEach(function(x){ delete x.sel; x.dly=null; }); }); } save(); go('sum'); }catch(e){ say('That text is not a valid backup.'); } }},['Import']),
     h('button',{class:'btn red',onclick:function(){ ask('Erase everything stored in this app?',function(){ S=defState(); try{localStorage.removeItem(KEY);}catch(e){} go('set'); }); }},['Erase all'])
   ]));
   m.appendChild(d);
@@ -640,7 +640,7 @@ function apiLogin(user,pass,done){
 function renderKeepSettings(){ if(view==='set'){ var y=window.scrollY, lg=(document.getElementById('apiLogS')||{}).textContent||''; render(); window.scrollTo(0,y); apiLog(lg); } }
 function melTime(iso){ try{ return new Date(iso).toLocaleTimeString('en-AU',{timeZone:'Australia/Melbourne',hour:'numeric',minute:'2-digit',hour12:true}).replace(/\s/g,'').toLowerCase(); }catch(e){ return ''; } }
 var apiSkipped=0;
-function apiRaces(next){
+function apiRaces(next,soft){
   var d=S.meeting.date, trk=S.meeting.track;
   if(!trk||!/^\d{4}-\d\d-\d\d$/.test(d)){ apiLog('Set the track and date first (Settings).',true); return; }
   var y=+d.slice(0,4), mo=+d.slice(5,7), dd=+d.slice(8,10);
@@ -648,7 +648,7 @@ function apiRaces(next){
   apiLog('Asking Betfair for '+trk+' races ...');
   apiCall('listMarketCatalogue',{filter:{eventTypeIds:['7'],marketCountries:['AU'],marketTypeCodes:['WIN'],venues:[trk],marketStartTime:{from:from,to:to}},marketProjection:['RUNNER_DESCRIPTION','RUNNER_METADATA','MARKET_START_TIME','EVENT'],sort:'FIRST_TO_START',maxResults:'50'})
   .then(function(ms){
-    if(!ms||!ms.length){ apiLog('Betfair has no win markets for “'+trk+'” on '+d+'. Check the track spelling and date in Settings.',true); return; }
+    if(!ms||!ms.length){ if(soft){ next(true); return; } apiLog('Betfair has no win markets for “'+trk+'” on '+d+'. Betfair only lists races that are open or about to run, so a finished meeting cannot be loaded. Otherwise check the track spelling and date in Settings.',true); return; }
     var nr=0, created=0, linked=0, other=0, skipped=0;
     ms.forEach(function(m){
       var mm=String(m.marketName||'').match(/^R(\d+)\b\s*(.*)$/i); if(!mm){ other++; return; }
@@ -674,13 +674,14 @@ function apiRaces(next){
       });
       race.runners.sort(function(a,b){return a.tab-b.tab;});
     });
-    apiSkipped=skipped; save(); renderNav();
+    apiSkipped=skipped; S.linkv=2; save(); renderNav();
     var msg='Loaded '+nr+' race(s) for '+trk+': names/times filled in, '+created+' runner(s) added, '+linked+' matched by name.'+(skipped?'\n'+skipped+' Betfair runner(s) could not be matched to a horse in your list.':'')+(other?'\n'+other+' other market(s) ignored.':'');
-    if(view==='sum'||view==='set'){ render(); } apiLog(msg); if(typeof next==='function') next();
-  }).catch(function(e){ apiLog(apiErr(e),true); });
+    if(view==='sum'||view==='set'){ render(); } apiLog(msg); if(typeof next==='function') next(false);
+  }).catch(function(e){ if(soft){ next(true); return; } apiLog(apiErr(e),true); });
 }
-function apiUpdate(){ apiRaces(apiUpdate2); }
-function apiUpdate2(){
+function apiUpdate(){ apiRaces(apiUpdate2,true); }
+function apiUpdate2(unlinked){
+  if(unlinked===true&&S.linkv!==2){ apiLog('Betfair no longer lists these races, and the runners in this file have not been linked to Betfair by name, so prices cannot be matched safely. Enter BSPs by hand or use the CSV import.',true); return; }
   var ids=[], byRace={};
   S.races.forEach(function(r,i){ if(r.marketId&&r.runners.length){ ids.push(r.marketId); byRace[r.marketId]=i; } });
   if(!ids.length){ apiLog('No races are linked to Betfair yet. Tap “Load races” first.',true); return; }
